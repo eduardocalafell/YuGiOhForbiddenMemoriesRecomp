@@ -1,0 +1,33 @@
+# Disc dump, extracted executable, and other copyrighted local artifacts —
+# never commit. Every user must supply their own legally-obtained dump.
+ygo/*
+!ygo/.gitkeep
+disc/*
+!disc/.gitkeep
+
+# BIOS images (copyrighted; OpenBIOS is fetched/regenerated from the
+# psxrecomp submodule, nothing BIOS-related lives in this repo).
+bios/
+
+# Recompiler output — regenerate locally with tools/regen.ps1.
+generated/
+
+# Build directories — any generator/toolchain variant (build/, build-mingw/,
+# build-msvc/, ...).
+build*/
+psxrecomp/recompiler/build/
+
+# Runtime debug/crash artifacts. psx_freeze_* dumps can contain live game RAM
+# state (loaded disc data, decompressed assets) — never commit these even
+# though they're just JSON.
+psx_freeze_*.json
+*.log
+
+# Memory cards / saves.
+saves/*.mcd
+saves/*.mcr
+
+# Editor/OS cruft.
+.vs/
+.vscode/
+*.user

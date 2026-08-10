@@ -1,0 +1,13 @@
+psxrecomp: main() entered
+psxrecomp: idle_skip disabled
+psxrecomp: overlay_region_floor = 0x1E0000 (game text end)
+psxrecomp: loaded game config C:\games\ygo-recomp\game.toml (Yu-Gi-Oh! Forbidden Memories, SLUS-01411)
+psxrecomp runtime: loading BIOS from C:\games\ygo-recomp\build-mingw\bios/openbios.bin
+psxrecomp: renderer backend requested: software
+psxrecomp: disc region NTSC-U (serial SLUS-01411)
+psxrecomp: text image guard armed (0x80010000..0x801E0000, local EXE)
+psxrecomp: debug server LISTENING on 127.0.0.1:4470
+psxrecomp: sync-to-host-refresh: pacing to 60.00 Hz panel (16.6667 ms/frame)
+psxrecomp: bios_backend=LLE (recompiled BIOS)  bios_boot=real intro
+psxrecomp runtime: executing from PC=0xBFC00000
+psxrecomp: thread scheduler = HLE (deterministic TCB) (PSX_HLE_SCHEDULER)
