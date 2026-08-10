@@ -21,6 +21,7 @@ psxrecomp/recompiler/build/
 # state (loaded disc data, decompressed assets) — never commit these even
 # though they're just JSON.
 psx_freeze_*.json
+psx_last_run_report.json
 *.log
 
 # Memory cards / saves.
