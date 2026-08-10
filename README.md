@@ -4,9 +4,10 @@ Yu-Gi-Oh! Forbidden Memories (USA, SLUS-01411, NTSC-U) statically
 recompiled to a native PC executable with
 [PSXRecomp](https://github.com/mstan/psxrecomp).
 
-> This is a first bring-up pass, not a finished port. It builds, boots the
-> real recompiled PS1 BIOS, reads the mounted disc, and reaches the game's
-> main menu. Gameplay / duels have not been verified yet — see [Status](#status).
+> This is a first bring-up pass, not a finished port, but it's playable: a
+> full duel — including a card fusion and a save — has been completed by a
+> human playing the MinGW build directly. See [Status](#status) and
+> [Screenshots](#screenshots).
 
 ## What This Is
 
@@ -37,6 +38,11 @@ Important files:
   (`483a0d4`, the same commit `TombaRecomp` itself pins).
 - `docs/boot-log-mingw-relwithdebinfo.txt` — captured stdout from a real run
   (MinGW build), evidence for the boot/disc-read status below.
+- `docs/screenshots/` — a captured progression from the Konami splash screen
+  through to a live duel (see [Screenshots](#screenshots)).
+- `docs/tcp-input-injection.md` + `tools/psx_dbg.py` — how the framework's
+  TCP debug server was used to drive the game (press buttons, take
+  screenshots) programmatically instead of simulating window input.
 
 ## Status
 
@@ -47,10 +53,25 @@ Important files:
 | Build (MSVC) | Compiles, but the resulting binary crashes at startup — see [Known Issues](#known-issues) |
 | PS1 BIOS boot (recompiled, LLE) | Works (MinGW build) |
 | Disc mount / region detect | Works (MinGW build) — reads region + serial off the mounted image |
-| Title / main menu | Reached, confirmed live | 
-| Duel / gameplay | Not yet verified |
-| Memory cards, save/load | Not yet tested |
-| Renderers | Software confirmed; OpenGL untested |
+| Title / main menu | Works |
+| Duel / gameplay | **Works** — a full duel, including a card fusion, completed by a human playing the MinGW build directly |
+| Memory cards, save/load | **Works** — save confirmed during manual play |
+| Renderers | Both work — see [Known Issues](#known-issues) re: `software` vs `opengl` performance |
+
+## Screenshots
+
+Captured via the TCP debug server (see
+[`docs/tcp-input-injection.md`](docs/tcp-input-injection.md)), in order:
+
+| | | |
+|---|---|---|
+| ![Konami splash](docs/screenshots/01-konami-splash.png) Konami splash | ![Title screen](docs/screenshots/02-title-screen.png) Title screen | ![Name entry](docs/screenshots/03-name-entry.png) Name entry |
+| ![Intro cutscene](docs/screenshots/04-intro-cutscene.png) Intro cutscene | ![Intro dialogue](docs/screenshots/05-intro-dialogue.png) Intro dialogue | ![Town Plaza](docs/screenshots/06-town-plaza.png) Town Plaza hub |
+| ![Card screen](docs/screenshots/07-card-screen.png) Card screen | ![Duel start](docs/screenshots/08-duel-start.png) Duel start (LP 8000 vs 8000) | ![Card placed](docs/screenshots/09-duel-card-placed.png) Monster placed on the field |
+
+That automated pass got as far as placing a monster on the field; a full
+duel with a card fusion and a save was subsequently completed in a normal
+human play session on the same MinGW build.
 
 ## Requirements
 
@@ -187,10 +208,43 @@ upstream in the framework:
    extension; MSVC correctly rejects it per strict ISO C (`C2099: initializer
    is not a constant`).
 
+### Low framerate with the default `software` renderer — try `opengl`
+
+Reported by a human playtester: the game runs noticeably slow / low-framerate
+with `game.toml`'s `[video] renderer = "software"` (the CPU rasterizer). This
+is a card-battle game with several animated 3D card/monster models per duel
+scene, exactly the kind of workload a CPU software rasterizer struggles with.
+
+The framework exposes a GPU-backed alternative — confirmed present and
+working here: `[video] renderer` accepts `"software"`, `"opengl"`, or
+`"vulkan"` (`recompiler/src/config_loader.cpp`; `vulkan` is experimental per
+the framework's own docs and untested here). Switching to `opengl` is a
+**config-only change, no rebuild needed** (it's read at runtime, not baked
+in at compile time):
+
+```toml
+[video]
+renderer = "opengl"
+```
+
+Confirmed on relaunch: a real OpenGL 3.3 context is created
+(`psxrecomp: OpenGL context created (3.3.0 - ...)`, `GL GPU pipeline ready`)
+and the same screens render correctly — spot-checked against the splash
+screen, [`docs/screenshots/10-opengl-renderer-title.png`](docs/screenshots/10-opengl-renderer-title.png)
+vs. the `software`-rendered
+[`01-konami-splash.png`](docs/screenshots/01-konami-splash.png). This repo's
+`game.toml` now ships with `renderer = "opengl"` as the
+default for that reason. **Not precisely benchmarked** — no FPS counter was
+read back (no such command was found in `TCP_COMMANDS.md`; `pace_state` is
+SIO/controller timing, not frame timing) — so this is a "try it, it should
+help, wasn't measured" finding, not a proven fix. A real next step for
+whoever picks this up: find or add a frame-timing debug-server command (or
+just eyeball it) to confirm and quantify the improvement.
+
 ### Not yet tested
 
-Duels/gameplay, memory cards, OpenGL renderer, widescreen, and anything past
-the main menu — this pass only confirmed boot + menu.
+Widescreen and the Vulkan renderer. Everything else through a full duel with
+fusion and save has been played manually — see [Status](#status).
 
 ## Credits
 

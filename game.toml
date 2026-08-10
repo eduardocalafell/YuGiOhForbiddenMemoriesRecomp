@@ -47,4 +47,8 @@ memcard_dir = "saves"
 bios_hle = false
 
 [video]
-renderer = "software"
+# "opengl" (GPU) instead of "software" (CPU rasterizer) — a human playtest
+# found "software" noticeably slow for this game's multi-model duel scenes.
+# Not precisely benchmarked; see README's Known Issues. "vulkan" also exists
+# but is experimental per the framework's own docs and untested here.
+renderer = "opengl"
