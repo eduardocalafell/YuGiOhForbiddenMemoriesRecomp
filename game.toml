@@ -49,6 +49,9 @@ bios_hle = false
 [video]
 # "opengl" (GPU) instead of "software" (CPU rasterizer) — a human playtest
 # found "software" noticeably slow for this game's multi-model duel scenes.
-# Not precisely benchmarked; see README's Known Issues. "vulkan" also exists
-# but is experimental per the framework's own docs and untested here.
+# Benchmarked with PSX_FPS_TELEMETRY=1 in the Town Plaza hub (not yet in an
+# actual duel): software was ~16% FASTER there, the opposite of this
+# assumption — see README's Known Issues for full methodology/numbers before
+# trusting this default. "vulkan" also exists but is experimental per the
+# framework's own docs and untested here.
 renderer = "opengl"

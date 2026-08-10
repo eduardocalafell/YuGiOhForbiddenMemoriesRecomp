@@ -194,7 +194,9 @@ the process aborts too fast for the diagnostic text, if any, to survive
 
 Three real MSVC-specific portability gaps were found and worked around
 (build-flag-only, no source edits) to get MSVC to link at all — worth fixing
-upstream in the framework:
+upstream in the framework. Reported upstream with fresh, literal `cl.exe`
+output for all three:
+[mstan/psxrecomp#122](https://github.com/mstan/psxrecomp/issues/122).
 
 1. **`runtime/src/main.cpp`**: `std::min`/`std::max` collide with the
    `<windows.h>` `min`/`max` macros (`C2589`/`C2059`). Workaround:
@@ -208,7 +210,7 @@ upstream in the framework:
    extension; MSVC correctly rejects it per strict ISO C (`C2099: initializer
    is not a constant`).
 
-### Low framerate with the default `software` renderer — try `opengl`
+### `software` vs `opengl` renderer — now actually benchmarked
 
 Reported by a human playtester: the game runs noticeably slow / low-framerate
 with `game.toml`'s `[video] renderer = "software"` (the CPU rasterizer). This
@@ -218,9 +220,9 @@ scene, exactly the kind of workload a CPU software rasterizer struggles with.
 The framework exposes a GPU-backed alternative — confirmed present and
 working here: `[video] renderer` accepts `"software"`, `"opengl"`, or
 `"vulkan"` (`recompiler/src/config_loader.cpp`; `vulkan` is experimental per
-the framework's own docs and untested here). Switching to `opengl` is a
-**config-only change, no rebuild needed** (it's read at runtime, not baked
-in at compile time):
+the framework's own docs and untested here). Switching is a **config-only
+change, no rebuild needed** (it's read at runtime, not baked in at compile
+time):
 
 ```toml
 [video]
@@ -232,14 +234,57 @@ Confirmed on relaunch: a real OpenGL 3.3 context is created
 and the same screens render correctly — spot-checked against the splash
 screen, [`docs/screenshots/10-opengl-renderer-title.png`](docs/screenshots/10-opengl-renderer-title.png)
 vs. the `software`-rendered
-[`01-konami-splash.png`](docs/screenshots/01-konami-splash.png). This repo's
-`game.toml` now ships with `renderer = "opengl"` as the
-default for that reason. **Not precisely benchmarked** — no FPS counter was
-read back (no such command was found in `TCP_COMMANDS.md`; `pace_state` is
-SIO/controller timing, not frame timing) — so this is a "try it, it should
-help, wasn't measured" finding, not a proven fix. A real next step for
-whoever picks this up: find or add a frame-timing debug-server command (or
-just eyeball it) to confirm and quantify the improvement.
+[`01-konami-splash.png`](docs/screenshots/01-konami-splash.png).
+
+**Methodology.** The runtime has an opt-in frame-timing counter that isn't
+in `TCP_COMMANDS.md` (that doc's `frame_timeseries`/`get_frame` ring-buffer
+commands carry guest state, not wall-clock timing) but *is* in
+`runtime/src/main.cpp`: set `PSX_FPS_TELEMETRY=1` in the environment and the
+runtime prints `[FPS] game: X fps (Yx) | frames: N` to `stderr` once a
+second (`Y` = ratio to the PS1's native 59.94 Hz), driven by
+`SDL_GetPerformanceCounter()` against the real simulated-vblank count — this
+is a measured wall-clock frame rate, not a proxy. The MinGW build was
+launched once per renderer with that variable set and driven over the TCP
+debug server ([`docs/tcp-input-injection.md`](docs/tcp-input-injection.md))
+through the identical button sequence each time — title → `LOAD` (an
+existing mid-campaign save) → `CAMPAIGN` → `LEAVE SHOP` — landing in the
+Town Plaza hub, a free-camera 3D scene with several textured/animated
+building models. Getting all the way into a live duel from that save was
+blocked, within this session's time budget, by a story-gated NPC guarding
+the next area; the hub is the heaviest **reliably reachable** 3D scene, not
+the duel scene originally suspected as worst-case, and that's a real gap —
+see below. Numbers are steady-state averages sampled after letting each
+renderer idle in the hub for 15–30 s (first ~5 samples after a scene
+transition discarded as warm-up):
+
+| Scene | `software` | `opengl` |
+|---|---|---|
+| Splash/title/menus (disc-read-bound, not renderer-bound) | 15.1 fps avg (11.4–20.9, n=30) | 15.3 fps avg (12.3–22.9, n=30) |
+| Town Plaza hub (3D, steady state) | **47.9 fps avg** (43.7–52.7, n=60) | **41.4 fps avg** (37.5–45.9, n=60) |
+
+Two honest findings:
+
+1. During disc-bound loading screens, renderer choice is noise — both are
+   ~15 fps, CD-ROM/decompression-bound, not rasterizer-bound. Consistent
+   between both runs, which is a good sanity check that the methodology
+   isolates renderer cost where it actually applies.
+2. In the one 3D scene actually measured (Town Plaza hub), `software` was
+   **~16% faster** than `opengl` on this machine — the opposite of the
+   playtester's impression and this repo's prior (unverified) assumption.
+   Plausible explanation: this hub scene is low-complexity enough that the
+   OpenGL path's fixed per-frame overhead (state changes, texture uploads,
+   context/driver overhead) outweighs its rasterization advantage, while the
+   CPU software rasterizer is simply doing very little work. This does
+   **not** confirm or refute the original playtester report, which was
+   specifically about **duel** scenes (more animated 3D models per frame) —
+   a meaningfully heavier and different workload not reached here. Whoever
+   picks this up next should re-run the same `PSX_FPS_TELEMETRY=1` A/B
+   directly in a duel (a save that drops straight into one, or a scripted
+   `2P DUEL`/`FREE DUEL` path, would remove the need to fight through a
+   story gate). `game.toml` keeps `renderer = "opengl"` as shipped default
+   for now since the duel-scene case (the actual original complaint) is
+   still unmeasured either way — this benchmark only shows the assumption
+   doesn't hold *everywhere*, not that `software` is broadly better.
 
 ### Not yet tested
 
