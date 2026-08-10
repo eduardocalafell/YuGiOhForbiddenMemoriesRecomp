@@ -56,7 +56,7 @@ Important files:
 | Title / main menu | Works |
 | Duel / gameplay | **Works** — a full duel, including a card fusion, completed by a human playing the MinGW build directly |
 | Memory cards, save/load | **Works** — save confirmed during manual play |
-| Renderers | Both work — see [Known Issues](#known-issues) re: `software` vs `opengl` performance |
+| Renderers | `software`/`opengl` both work and are benchmarked in a real duel scene; `vulkan` exists in source but is not compiled into this repo's binary — see [Known Issues](#known-issues) |
 
 ## Screenshots
 
@@ -210,86 +210,267 @@ output for all three:
    extension; MSVC correctly rejects it per strict ISO C (`C2099: initializer
    is not a constant`).
 
-### `software` vs `opengl` renderer — now actually benchmarked
+### Renderer benchmark — now measured in a real duel, not just the hub
 
 Reported by a human playtester: the game runs noticeably slow / low-framerate
 with `game.toml`'s `[video] renderer = "software"` (the CPU rasterizer). This
 is a card-battle game with several animated 3D card/monster models per duel
 scene, exactly the kind of workload a CPU software rasterizer struggles with.
 
-The framework exposes a GPU-backed alternative — confirmed present and
-working here: `[video] renderer` accepts `"software"`, `"opengl"`, or
-`"vulkan"` (`recompiler/src/config_loader.cpp`; `vulkan` is experimental per
-the framework's own docs and untested here). Switching is a **config-only
-change, no rebuild needed** (it's read at runtime, not baked in at compile
-time):
+`[video] renderer` accepts `"software"`, `"opengl"`, or `"vulkan"`
+(`recompiler/src/config_loader.cpp`). Switching is a **config-only change,
+no rebuild needed** (it's read at runtime, not baked in at compile time).
 
-```toml
-[video]
-renderer = "opengl"
-```
+**Methodology.** `PSX_FPS_TELEMETRY=1` in the environment makes the runtime
+print `[FPS] game: X fps (Yx) | frames: N` to `stderr` once a second (`Y` =
+ratio to the PS1's native 59.94 Hz), driven by `SDL_GetPerformanceCounter()`
+against the real simulated-vblank count — a measured wall-clock frame rate,
+not a proxy (`runtime/src/main.cpp`).
 
-Confirmed on relaunch: a real OpenGL 3.3 context is created
-(`psxrecomp: OpenGL context created (3.3.0 - ...)`, `GL GPU pipeline ready`)
-and the same screens render correctly — spot-checked against the splash
-screen, [`docs/screenshots/10-opengl-renderer-title.png`](docs/screenshots/10-opengl-renderer-title.png)
-vs. the `software`-rendered
-[`01-konami-splash.png`](docs/screenshots/01-konami-splash.png).
-
-**Methodology.** The runtime has an opt-in frame-timing counter that isn't
-in `TCP_COMMANDS.md` (that doc's `frame_timeseries`/`get_frame` ring-buffer
-commands carry guest state, not wall-clock timing) but *is* in
-`runtime/src/main.cpp`: set `PSX_FPS_TELEMETRY=1` in the environment and the
-runtime prints `[FPS] game: X fps (Yx) | frames: N` to `stderr` once a
-second (`Y` = ratio to the PS1's native 59.94 Hz), driven by
-`SDL_GetPerformanceCounter()` against the real simulated-vblank count — this
-is a measured wall-clock frame rate, not a proxy. The MinGW build was
-launched once per renderer with that variable set and driven over the TCP
-debug server ([`docs/tcp-input-injection.md`](docs/tcp-input-injection.md))
-through the identical button sequence each time — title → `LOAD` (an
-existing mid-campaign save) → `CAMPAIGN` → `LEAVE SHOP` — landing in the
-Town Plaza hub, a free-camera 3D scene with several textured/animated
-building models. Getting all the way into a live duel from that save was
-blocked, within this session's time budget, by a story-gated NPC guarding
-the next area; the hub is the heaviest **reliably reachable** 3D scene, not
-the duel scene originally suspected as worst-case, and that's a real gap —
-see below. Numbers are steady-state averages sampled after letting each
-renderer idle in the hub for 15–30 s (first ~5 samples after a scene
-transition discarded as warm-up):
+A prior pass could only reach the Town Plaza hub before running out of
+session budget, blocked by a story-gated NPC. This pass used the **user's
+own real save** (`saves/card1.mcd`/`card2.mcd`, from a full manual duel +
+fusion + save session played directly on the MinGW build) as a shortcut,
+driven entirely over the TCP debug server
+([`docs/tcp-input-injection.md`](docs/tcp-input-injection.md),
+`tools/psx_dbg.py`): title → `LOAD` → `CAMPAIGN` → `LEAVE SHOP` (Town Plaza
+hub) → rotate to the **Pharaoh's Palace** location → advance the "Prince
+Edu. You've returned..." dialogue into its `<Duel>` prompt → confirm → place
+a card on the field. This lands in a real duel — LP 8000 vs 8000, full 3D
+perspective board, hand UI, a placed card — that a fresh campaign save
+cannot reach without fighting through the same story gate every time.
+Numbers are steady-state averages after a ≥40 s idle in that duel state
+(first samples after each scene transition discarded as warm-up):
 
 | Scene | `software` | `opengl` |
 |---|---|---|
 | Splash/title/menus (disc-read-bound, not renderer-bound) | 15.1 fps avg (11.4–20.9, n=30) | 15.3 fps avg (12.3–22.9, n=30) |
-| Town Plaza hub (3D, steady state) | **47.9 fps avg** (43.7–52.7, n=60) | **41.4 fps avg** (37.5–45.9, n=60) |
+| Town Plaza hub (free-camera 3D, steady state) | **47.9 fps avg** (43.7–52.7, n=60) | **41.4 fps avg** (37.5–45.9, n=60) |
+| **Real duel scene** (Prince Edu, card placed, steady state) | 35.8 fps avg (31.5–42.0, n=40) | **38.1 fps avg** (36.5–39.6, n=52) |
 
-Two honest findings:
+Findings:
 
-1. During disc-bound loading screens, renderer choice is noise — both are
-   ~15 fps, CD-ROM/decompression-bound, not rasterizer-bound. Consistent
-   between both runs, which is a good sanity check that the methodology
-   isolates renderer cost where it actually applies.
-2. In the one 3D scene actually measured (Town Plaza hub), `software` was
-   **~16% faster** than `opengl` on this machine — the opposite of the
-   playtester's impression and this repo's prior (unverified) assumption.
-   Plausible explanation: this hub scene is low-complexity enough that the
-   OpenGL path's fixed per-frame overhead (state changes, texture uploads,
-   context/driver overhead) outweighs its rasterization advantage, while the
-   CPU software rasterizer is simply doing very little work. This does
-   **not** confirm or refute the original playtester report, which was
-   specifically about **duel** scenes (more animated 3D models per frame) —
-   a meaningfully heavier and different workload not reached here. Whoever
-   picks this up next should re-run the same `PSX_FPS_TELEMETRY=1` A/B
-   directly in a duel (a save that drops straight into one, or a scripted
-   `2P DUEL`/`FREE DUEL` path, would remove the need to fight through a
-   story gate). `game.toml` keeps `renderer = "opengl"` as shipped default
-   for now since the duel-scene case (the actual original complaint) is
-   still unmeasured either way — this benchmark only shows the assumption
-   doesn't hold *everywhere*, not that `software` is broadly better.
+1. Renderer choice is **scene-dependent**, not a universal winner. `software`
+   is ~16% faster in the low-complexity hub; `opengl` is ~6% faster in the
+   real duel scene, which partially validates the original playtester
+   report — but the duel-scene gap is modest (6%, and within `software`'s
+   own run-to-run spread of 31.5–42.0 fps) rather than the dramatic
+   difference "noticeably slow" suggested. Neither renderer gets remotely
+   close to the PS1's native 60 fps (0.60–0.64x) in the duel scene.
+2. `phase_profile` (TCP debug server, live 10 s sampling windows) explains
+   most of the gap: under `software`, GPU emulation (the CPU doing the
+   rasterization itself) consumes **~20% of sampled CPU time**
+   (`gpu_share: 0.197`), vs. **~1%** under `opengl` (`gpu_share: 0.008–0.012`,
+   rasterization offloaded to the real GPU). That ~19-point shift roughly
+   tracks the ~6% FPS gap once the rest of the frame budget (game logic,
+   BIOS, framework runtime — the `static_share` bucket, ~75% under
+   `software` vs. ~93% under `opengl`) is held constant.
+3. `game.toml` ships with `renderer = "software"` as the default: it wins
+   the hub (the most-visited scene) and the duel-scene loss is modest. This
+   is a closer call than the old hub-only data suggested, though — a future
+   pass with heavier duel scenes (multiple monsters/effects on both sides,
+   not just one placed card) might tip the balance toward `opengl`;
+   re-benchmark before assuming this holds at higher duel complexity.
+
+### Vulkan renderer — not compiled into this build
+
+`vulkan` is a real, fairly mature backend in the framework (`gpu_vk_renderer.c`,
+plus a dedicated test suite: command-buffer batching, present-timing,
+mailbox policy, a staging cache) — not the token stub the "experimental" label
+might suggest. But building it requires the **Vulkan SDK's `glslc`** shader
+compiler at CMake configure time (`psxrecomp/runtime/runtime.cmake`); this
+machine's `build-mingw` was configured without it
+(`GLSLC_EXE:FILEPATH=GLSLC_EXE-NOTFOUND` in `build-mingw/CMakeCache.txt`), so
+`gpu_vk_renderer.c` was compiled as an inert stub and no Vulkan symbols exist
+in the binary at all.
+
+Setting `[video] renderer = "vulkan"` and launching confirms this at runtime,
+verbatim from `stdout`:
+
+```
+psxrecomp: Vulkan renderer is not available in this build (PSX_ENABLE_VULKAN=OFF); using OpenGL instead.
+psxrecomp: renderer = opengl (opengl)
+```
+
+This is a clean, intentional fallback (`runtime/src/main.cpp`,
+`#ifndef PSX_HAVE_VULKAN` guard) — not a crash, not a silent no-op — but it
+means **Vulkan has never actually been exercised for this game**. To get a
+real measurement: install the Vulkan SDK (provides `glslc` + headers), make
+sure `VULKAN_SDK` is set or `glslc`/headers are on the default search paths,
+then reconfigure and rebuild (`cmake -S . -B build-mingw ...` per
+[Building From Source](#building-from-source) — CMake will pick up
+`PSX_HAVE_VULKAN` automatically once `glslc` is found) and re-run the same
+duel-scene `PSX_FPS_TELEMETRY=1` methodology above. Given the backend's
+apparent present-path maturity, it's a real candidate to beat `opengl`'s
+38.1 fps — genuinely unknown until someone builds it.
+
+### Native vs. interpreted code — measured, does not explain the FPS ceiling
+
+The working hypothesis going in was that a large fraction of duel-time CPU
+work might be falling through to the framework's dirty-RAM MIPS interpreter
+(the fallback for code installed/patched into RAM at runtime, which a static
+recompiler cannot see ahead of time — see `psxrecomp/CLAUDE.md` rule 18)
+instead of running as natively-compiled C, and that this might explain
+sub-60fps performance independent of renderer choice. The TCP debug server
+has the instrumentation to check this directly, live, during the duel scene
+(`dispatch_stats`, `dirty_ram_stats`, `phase_profile` — all queried in-session,
+not estimated):
+
+- **`dispatch_stats`**: `miss_total: 0`, `miss_unique: 0` in every session,
+  millions of `static_hits`. Every function-level dispatch in the base EXE's
+  own recompiled code resolves natively — **zero runtime dispatch misses**.
+  The commonly-cited "~36% of functions have a confirmed clean
+  prologue/epilogue" figure is a static-analysis quality metric on the
+  recompiler's output, not a live dispatch-miss rate; it does not mean 64%
+  of calls fall back to anything at runtime.
+- **`dirty_ram_stats`** *is* real and nonzero: `8.8M` interpreter blocks /
+  `75M` instructions executed cumulatively over a session (boot through the
+  duel). The hot addresses (e.g. one PC alone: 792,839 hits / 27.99M
+  instructions) sit **inside** the main EXE's own static `text_size` window
+  (`0x10000`–`0x1E0000`), meaning the game overlays/patches its own code at
+  those addresses at runtime — invisible to the static recompiler by
+  construction, so it genuinely has to be interpreted. This is a confirmed,
+  real gap, not a guess.
+- **But `phase_profile`'s live sampling** (the metric that actually answers
+  "where does duel-scene time go") shows the interpreter is a **minor**
+  contributor in the steady-state duel scene: `interp_share` is consistently
+  **~2.3–2.9%** of sampled CPU time (three separate samples, both
+  renderers), while `static_share` (natively-compiled code) dominates at
+  **~75–93%**. `overlay_loader_status`/`overlay_native_ring` confirm the
+  framework's native-overlay compilation pipeline (used by TombaRecomp to
+  convert exactly this class of runtime-loaded code to native C) is not set
+  up for this game at all (`registered: 0`) — so the gap is real and a
+  legitimate future optimization target, but it is **not** the dominant
+  cost in the scene measured here. Whoever tackles it next should re-check
+  `phase_profile` during a busier moment (simultaneous card-effect
+  animations, both sides' fields populated) — this session's window was a
+  relatively quiet single-card idle state, and interpreter share could be
+  higher during heavier duel moments.
+- **Conclusion:** the native/interpreter ratio does **not** explain the
+  ~38fps duel-scene ceiling under `opengl`. The honest correction to the
+  original hypothesis: static/native code is already ~93% of sampled time
+  under `opengl`; the remaining gap to 60fps is in what that native code
+  itself costs (game logic, BIOS simulation, framework/MMIO overhead — see
+  [Path to 60fps](#path-to-60fps) below), not in a missing-native-coverage
+  problem.
+
+### Widescreen — investigated, not implemented
+
+The framework has first-class, generic widescreen support (`psxrecomp/WIDESCREEN.md`,
+proven on TombaRecomp): a `[video] aspect_ratio = "W:H"` config plus an
+optional per-game `[widescreen]` block that tags the title's own render/cull
+call sites. `aspect_ratio` defaults to `"4:3"`, a mathematical identity — the
+framework's own docs are explicit that bringing up a **new** title is "a
+question of locating that title's own cull sites," not a drop-in toggle.
+
+**What was tried this session (config-only, no per-game work):**
+`[video] aspect_ratio = "16:9"` was added with **no** `[widescreen]` block.
+On boot, the runtime confirms it parsed the request
+(`psxrecomp: widescreen 16:9 (native-wide, present 1:1; engages at game
+entry)`) — but live `gpu_state` telemetry through the title screen, main
+menu, and the Town Plaza hub consistently reported
+`"ws":{"configured":0,"active":0,"present_native_43":1,...}`: the feature
+never actually engaged, and every screen rendered byte-for-byte 4:3. This
+empirically confirms the framework's own docs rather than contradicting
+them — for a title with zero per-game tagging, the generic config is inert
+by design, not broken.
+
+**Why this game specifically needs real per-title work, not a quick patch:**
+Forbidden Memories mixes two very different scene types visible in this
+session's own navigation:
+
+- **Town Plaza hub**: a genuine free/rotatable 3D camera (confirmed —
+  rotating the view during navigation changed which building was labeled
+  and its screen position). This needs the same object-visibility/cull-margin
+  class of work `WIDESCREEN.md` still lists as its **top open item even for
+  TombaRecomp** ("world-space culling pop-in — ROOT-CAUSED, patch set ready,
+  NOT YET IMPLEMENTED" upstream) — a full per-function Ghidra pass to find
+  the draw-classifier and despawn-margin immediates.
+- **Duel screens**: a fixed/scripted camera looking at a 3D-perspective
+  game board, with card art and LP/UI as what are very likely screen-space
+  2D overlays (not free-camera billboards) — potentially *simpler* than
+  Tomba's character-sprite-tagging problem, since there's no player camera
+  to break the illusion. But this is a hypothesis, not a Ghidra-confirmed
+  fact: it needs the same investigation to know whether the board's own
+  GTE projection needs squash/cull treatment, and whether the newer
+  `[widescreen.cull] auto_screen_x` auto-detection (shipped for Tomba's
+  native-wide 16:9, pattern-matches the common `sltiu …,0x140`/`sltiu
+  …,0xE0` screen-extent reject funnel with no manual address-hunting)
+  covers the duel board's own reject logic for free.
+- **Menus** (deck building, card list, shop): almost certainly plain 2D,
+  likely covered by the framework's existing generic `hud_sprt_squash`/
+  HUD-edge-anchoring with no per-game work — this is the one piece that's
+  plausibly "free" here, matching how Tomba's menus/HUD are described.
+
+No Ghidra (or equivalent MIPS static-analysis) access was available in this
+session, so the actual per-title investigation — finding the duel board's
+render-funnel function, confirming whether card art needs `sprite_tag_funcs`,
+and finding the hub's draw-classifier/despawn-margin immediates (the same
+`FUN_80022E44`-style search `WIDESCREEN.md` documents doing for Tomba) —
+could not be attempted. This is a genuinely bigger project than this
+session's scope, matching the framework's own characterization; see the
+roadmap below rather than a half-finished patch.
+
+**Widescreen roadmap, in order:**
+1. Attach Ghidra (or equivalent) to `ygo/SLUS_014.11` and find the duel
+   board's screen-space reject/cull immediates — try `[widescreen.cull]
+   auto_screen_x` first since it may need no manual address-hunting at all.
+2. Determine whether duel-board card art is drawn via a shared per-prim GTE
+   helper (needs `sprite_tag_funcs`, Tomba-style) or plain screen-space SPRTs
+   (likely covered by existing `hud_sprt_squash` for free).
+3. Separately tackle the Town Plaza hub's object-cull/despawn margins — the
+   harder, still-open-upstream problem; consider shipping duel/menu
+   widescreen first and gating the hub behind `4:3` if the cull work stalls.
+4. Regenerate (`pwsh tools/regen.ps1`) after any `[widescreen]` config
+   change, then verify visually via the TCP debug server's `wide_shot`/
+   `gpu_state` (`ws.configured`/`ws.active`) — not by eyeballing a
+   `screenshot`, which captures the native 4:3 VRAM resolve and stays blind
+   to the wide present surface (confirmed while testing this session: use
+   `wide_shot`/`wide_full` for the actual wide frame).
+
+### Path to 60fps
+
+Renderer choice alone will not reach 60fps: even `opengl`, the faster of the
+two in the duel scene, tops out at ~38 fps (0.64x). The native/interpreter
+ratio (this session's original suspect) is measured and **ruled out** as the
+dominant cause — see above. What's left, roughly prioritized:
+
+1. **Profile inside the "static" bucket.** `phase_profile` currently only
+   gives the coarse interp/native/static/gpu/other/exc split; it does not
+   say what *inside* that ~75–93% static share is expensive. A hot-function
+   breakdown of the live duel scene (`fn_stats`, `fntrace_arm` targeted at
+   the duel-scene PC range) would distinguish "this is real PS1 game logic
+   running as fast as compiled C can run it" from "framework/MMIO/timer
+   simulation overhead worth trimming" — currently unknown either way.
+2. **Look at `exc_share`** (~10–12% of sampled time in every duel-scene
+   sample, both renderers) — likely COP0 exception/IRQ dispatch (VBlank,
+   timers, SIO). A recompiled-BIOS exception path is a known place for
+   recomp overhead relative to real silicon; worth measuring precisely
+   before assuming it's irreducible.
+3. **Wire up native-overlay compilation for this game's runtime-loaded
+   code** (the confirmed-real `dirty_ram_stats` gap above). Currently a
+   minor contributor in the single-card idle scene sampled here, but
+   `overlay_loader_status` shows it's simply never been set up for this
+   game (`registered: 0`) — re-measure under a busier duel moment before
+   deciding whether it's worth the effort.
+4. **Get a real Vulkan build measured** (see above) — the backend has
+   nontrivial present-path optimization behind it that's never been
+   exercised for this game.
+5. **Accept that some gap may be structural.** The original PS1 hardware
+   hit 60fps here with a purpose-built GPU/GTE ASIC; simulating that
+   faithfully in software (whichever renderer) has a real floor. 60fps is a
+   realistic target to *work toward* with the steps above, not a
+   single-config fix — this session's contribution is ruling out one
+   hypothesis (interpreter fallback) with live evidence and leaving a
+   concrete, prioritized list for whoever continues it, rather than
+   guessing at a fix.
 
 ### Not yet tested
 
-Widescreen and the Vulkan renderer. Everything else through a full duel with
-fusion and save has been played manually — see [Status](#status).
+A real Vulkan build (this repo's binary was compiled without it — see
+above) and the widescreen per-title cull/sprite-tag work (scoped above, not
+implemented). Everything else through a full duel with fusion and save has
+been played manually — see [Status](#status).
 
 ## Credits
 

@@ -47,11 +47,16 @@ memcard_dir = "saves"
 bios_hle = false
 
 [video]
-# "opengl" (GPU) instead of "software" (CPU rasterizer) — a human playtest
-# found "software" noticeably slow for this game's multi-model duel scenes.
-# Benchmarked with PSX_FPS_TELEMETRY=1 in the Town Plaza hub (not yet in an
-# actual duel): software was ~16% FASTER there, the opposite of this
-# assumption — see README's Known Issues for full methodology/numbers before
-# trusting this default. "vulkan" also exists but is experimental per the
-# framework's own docs and untested here.
-renderer = "opengl"
+# Benchmarked with PSX_FPS_TELEMETRY=1 (see README Known Issues for full
+# methodology/numbers): "software" (CPU rasterizer) is ~16% FASTER than
+# "opengl" in the Town Plaza hub, but ~6% SLOWER than "opengl" in a real
+# duel scene (the original human-playtest concern) — a scene-dependent
+# split, not a clean win for either backend. "software" is kept as the
+# default here since it wins the hub (the most-visited scene) and the
+# duel-scene gap is modest/within run-to-run variance. "vulkan" exists in
+# source but is NOT compiled into this repo's build-mingw binary (the
+# Vulkan SDK's glslc shader compiler was not present at configure time),
+# so requesting it falls back to opengl with a logged message — see
+# README Known Issues for the exact runtime output and how to build with
+# real Vulkan support.
+renderer = "software"
