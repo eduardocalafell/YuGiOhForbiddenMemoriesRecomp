@@ -47,16 +47,14 @@ memcard_dir = "saves"
 bios_hle = false
 
 [video]
-# Benchmarked with PSX_FPS_TELEMETRY=1 (see README Known Issues for full
-# methodology/numbers): "software" (CPU rasterizer) is ~16% FASTER than
-# "opengl" in the Town Plaza hub, but ~6% SLOWER than "opengl" in a real
-# duel scene (the original human-playtest concern) — a scene-dependent
-# split, not a clean win for either backend. "software" is kept as the
-# default here since it wins the hub (the most-visited scene) and the
-# duel-scene gap is modest/within run-to-run variance. "vulkan" exists in
-# source but is NOT compiled into this repo's build-mingw binary (the
-# Vulkan SDK's glslc shader compiler was not present at configure time),
-# so requesting it falls back to opengl with a logged message — see
-# README Known Issues for the exact runtime output and how to build with
-# real Vulkan support.
-renderer = "software"
+# Accepts "software" / "opengl" / "vulkan" (config-only, no rebuild).
+# Default is "opengl": it wins the real duel scene, offloads rasterization to
+# the GPU (freeing CPU for the emulation), and is the renderer the GL frame
+# interpolation (smooth-60fps presentation, PSX_FRAME_INTERPOLATION=1) runs on.
+# "software" wins the low-complexity Town Plaza hub by ~16% but loses the duel.
+# "vulkan" IS now compiled in (build against the Vulkan SDK -- see README) and
+# runs on real hardware, but benchmarked SLOWEST here, so it's an option, not
+# the default. NOTE: the framerate ceiling is CPU/emulation-bound, not
+# renderer-bound -- the biggest win by far was building Release (-O3 -DNDEBUG)
+# instead of RelWithDebInfo (~2.2x faster; see README "Session update").
+renderer = "opengl"

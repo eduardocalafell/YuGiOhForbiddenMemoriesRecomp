@@ -58,6 +58,48 @@ Important files:
 | Memory cards, save/load | **Works** — save confirmed during manual play |
 | Renderers | `software`/`opengl` both work and are benchmarked in a real duel scene; `vulkan` exists in source but is not compiled into this repo's binary — see [Known Issues](#known-issues) |
 
+## Session update — 2026-08-10
+
+Several things below (Vulkan "not compiled", RelWithDebInfo builds, the
+software-default rationale) were true of the earlier pass but have since moved.
+Highlights of this session:
+
+- **Release build is ~2.2× faster — the single biggest win.** Switching the
+  runtime from `-DCMAKE_BUILD_TYPE=RelWithDebInfo` (`-O2 -g`) to **`Release`
+  (`-O3 -DNDEBUG`)** took the opening scene from **~0.27× → ~0.60×** real-time
+  (≈16 → ≈36 fps, same scene, `opengl`). `-DNDEBUG` drops hot-path `assert()`s
+  that were the dominant per-instruction cost. The recompiled emulation, not the
+  renderer, is the framerate ceiling (`PSX_RUNTIME_PERF_DIAG=1` shows guest CPU
+  ≈95% of wall-time; rendering ≈0). **Build `Release` for playing.** (Debug-tools
+  builds — the TCP server on port 4470 — need `-DPSX_DEBUG_TOOLS=ON`, which
+  `Release` disables for speed; use a separate build dir for RE work.)
+- **Vulkan is now built and runs** on real hardware (Intel), once the Vulkan SDK
+  is installed so CMake finds `glslc` (auto-detected). It benchmarked the
+  *slowest* of the three renderers here, though — kept as an option, not the
+  default.
+- **Smooth 60 fps via frame interpolation.** The GL renderer interpolates
+  presented frames up to the host refresh (guest timing untouched):
+  `PSX_FRAME_INTERPOLATION=1 PSX_FRAME_INTERPOLATION_FPS=60` (opengl only). The
+  game *logic* still ticks ~36 fps, but motion presents at a smooth 60.
+- **Modding works — a first `.psxmod` shipped.** The runtime's declarative mod
+  system (`psxrecomp/docs/MOD_PACKAGES.md`: guarded `main_exe` byte-patches +
+  disc overlays, in `<exe_dir>/mods/`) was used to build **Infinite StarChips**:
+  reverse-engineered the reward code (`wtrace` on the StarChip RAM address
+  `0x801D07E0` → the writer at `0x80021EE4` → the game's own 999999 cap), then a
+  one-instruction guarded patch (`nop` the cap-skip branch at `0x80021EFC`) makes
+  every duel win max StarChips. No need to read the recompiled C — mods patch the
+  original MIPS the recomp faithfully runs, guided by RE tools + community data
+  (Data Crystal RAM map, GameShark codes). This is the model for community mods.
+- **A companion launcher** (arcane-themed LÖVE front-end: renderer picker, disc
+  setup, save backups, a Smooth-60fps toggle, and a **Mods tab** that manages the
+  `.psxmod` features above) lives at
+  [YuGiOhRecompLauncher](https://github.com/eduardocalafell/YuGiOhRecompLauncher).
+
+The detailed prior-pass analysis (scene-dependent renderer benchmark, native/
+interpreter split, widescreen scoping, path-to-60fps) is retained verbatim below
+for the record; read it with the Release-build / Vulkan-built updates above in
+mind.
+
 ## Screenshots
 
 Captured via the TCP debug server (see
